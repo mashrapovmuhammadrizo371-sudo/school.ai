@@ -249,12 +249,13 @@ async function telegramUpdate(req,env) {
       return new Response("OK");
     }
     if(/^\/start(?:@\w+)?(?:\s|$)/i.test(textValue)){
-      await tgSession(db,chatId,null);
-      if(staff) await tgSend(env,chatId,"👨‍💼 Xush kelibsiz, "+staff.full_name+"!\nIshchi kabinetingiz ulangan.",staffMenu);
-      else if(student) await tgSend(env,chatId,"🎓 SCHOOL.AI botiga xush kelibsiz, "+student.first_name+"!",studentMenu);
-      else if(application?.status==="pending") await tgSend(env,chatId,"⏳ Arizangiz administrator tomonidan tekshirilmoqda.",studentMenu);
-      else if(application?.status==="rejected") await tgSend(env,chatId,"❌ Arizangiz rad etilgan.\nSabab: "+(application.rejection_reason||"Ko‘rsatilmagan."),studentMenu);
-      else {await tgSession(db,chatId,{step:"waiting_student_id"});await tgSend(env,chatId,"🎓 SCHOOL.AI botiga xush kelibsiz!\n\nO‘quvchi bo‘lsangiz, 6 xonali Student ID yuboring. Arizani kuzatish: /ariza APPLICATION_ID. Xodimlar /staff orqali kiradi.",studentMenu);}
+      if(staff){await tgSession(db,chatId,null);await tgSend(env,chatId,"👨‍💼 Xush kelibsiz, "+staff.full_name+"!\nIshchi kabinetingiz ulangan.",staffMenu);}
+      else if(student){await tgSession(db,chatId,null);await tgSend(env,chatId,"🎓 SCHOOL.AI botiga xush kelibsiz, "+student.first_name+"!",studentMenu);}
+      else if(application?.status==="pending"){await tgSession(db,chatId,null);await tgSend(env,chatId,"⏳ Arizangiz administrator tomonidan tekshirilmoqda.",studentMenu);}
+      else {
+        await tgSession(db,chatId,{step:"registration_full_name"});
+        await tgSend(env,chatId,"Assalomu alaykum! Siz STEM SCHOOL xususiy maktabining botiga xush kelibsiz!\n\nIltimos, ism-familiyangizni to‘liq formatda yozing.");
+      }
       return new Response("OK");
     }
     if(/^\/help(?:@\w+)?$/i.test(textValue)||textValue==="❓ Yordam"||textValue==="🆘 Yordam"){
@@ -398,6 +399,35 @@ async function telegramUpdate(req,env) {
         await tgSession(db,chatId,null);
         await tgSend(env,chatId,"✅ Ishchi kabineti ulandi!\n\n👨‍💼 "+user.full_name+"\n🎖 Rol: "+tgRoleName(user.role)+"\n\n/staffme — profil\n/stafflogout — chiqish",staffMenu);
       }
+      return new Response("OK");
+    }
+    if(session.step==="registration_full_name"&&textValue){
+      const nameParts=textValue.replace(/\\s+/g," ").trim().split(" ");
+      if(nameParts.length<2||nameParts.some(part=>part.length<2)){
+        await tgSend(env,chatId,"Iltimos, ism-familiyangizni to‘liq formatda yozing. Masalan: Muhammad Rizo Aliyev.");
+        return new Response("OK");
+      }
+      await tgSession(db,chatId,{step:"registration_class",firstName:nameParts[0],lastName:nameParts.slice(1).join(" ")});
+      await tgSend(env,chatId,"Iltimos, sinfingizni yozing.");
+      return new Response("OK");
+    }
+    if(session.step==="registration_class"&&textValue){
+      const className=textValue.toUpperCase().replace(/\\s+/g,"-");
+      if(!validClass(className)){
+        await tgSend(env,chatId,"Iltimos, sinfingizni to‘g‘ri formatda yozing. Masalan: 7-B yoki 8-G.");
+        return new Response("OK");
+      }
+      const school=await one(db,"SELECT id FROM schools WHERE code=? COLLATE NOCASE AND is_active=1","STEM");
+      if(!school){
+        await tgSend(env,chatId,"Hozircha maktab ro‘yxatdan o‘tish xizmati ishlamayapti. Keyinroq qayta urinib ko‘ring.");
+        return new Response("OK");
+      }
+      const applicationId=uid();
+      await run(db,"INSERT INTO applications(id,school_id,first_name,last_name,class_name,photo_data,status,created_at) VALUES(?,?,?,?,?,?,?,?)",applicationId,school.id,session.firstName,session.lastName,className,"","pending",now());
+      await run(db,"DELETE FROM telegram_links WHERE chat_id=?",String(chatId));
+      await run(db,"INSERT INTO telegram_links(id,chat_id,school_id,link_type,linked_id,created_at) VALUES(?,?,?,?,?,?)",uid(),String(chatId),school.id,"application",applicationId,now());
+      await tgSession(db,chatId,null);
+      await tgSend(env,chatId,"✅ Ro‘yxatdan o‘tish ma’lumotlaringiz qabul qilindi.\n\n👤 "+session.firstName+" "+session.lastName+"\n🏫 Sinf: "+className+"\n\n⏳ Arizangiz maktab administratori tomonidan tasdiqlanishini kuting.");
       return new Response("OK");
     }
     if(session.step==="waiting_student_id"&&/^\d{6}$/.test(textValue)){
